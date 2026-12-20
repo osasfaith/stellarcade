@@ -25,8 +25,9 @@ export interface SettledRound {
   serverSeed: string;
   commitHash: string;
   clientSeed: string;
-  nonce: number;
-  rangeSize: number;
+  /** Published values from the API, or null when missing or invalid. */
+  nonce: number | null;
+  rangeSize: number | null;
 }
 
 /** Parses a backend timestamp into epoch ms, or null when absent/invalid. */
@@ -36,15 +37,31 @@ export function parseSettledAt(value?: string | null): number | null {
   return Number.isNaN(time) ? null : time;
 }
 
-const GAME_IDENTITY: { match: (raw: string) => boolean; gameType: SettledRound["gameType"]; game: string }[] = [
-  { match: (raw) => raw.includes("coin"), gameType: "coinflip", game: "Coin Flip" },
-  { match: (raw) => raw.includes("dice"), gameType: "dice", game: "Verifiable Dice Roll" },
+const GAME_IDENTITY = [
+  { aliases: ["coin-flip", "coin_flip", "coinflip"], gameType: "coinflip", game: "Coin Flip" },
   {
-    match: (raw) => raw.includes("gauntlet") || raw.includes("prize"),
+    aliases: ["dice", "dice-roll", "dice_roll", "verifiable-dice-roll", "verifiable_dice_roll"],
+    gameType: "dice",
+    game: "Verifiable Dice Roll",
+  },
+  {
+    aliases: ["gauntlet", "prize-pool-gauntlet", "prize_pool_gauntlet"],
     gameType: "gauntlet",
     game: "Prize Pool Gauntlet",
   },
-];
+] satisfies Array<{ aliases: string[]; gameType: SettledRound["gameType"]; game: string }>;
+
+/** Keeps an explicit integer, without substituting values for missing DTO fields. */
+function readProofInteger(value: unknown, minimum: number): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum
+    ? value
+    : null;
+}
+
+/** Preserve backend text verbatim for navigation; blank or non-text data is unavailable. */
+function readProofText(value: unknown): string {
+  return typeof value === "string" && value.trim() !== "" ? value : "";
+}
 
 /**
  * Maps a raw backend game_type onto a supported identity. Unknown or missing
@@ -56,7 +73,7 @@ export function resolveGameIdentity(rawGameType?: string | null): {
 } {
   const raw = String(rawGameType || "").trim().toLowerCase();
   if (!raw) return { gameType: "unknown", game: "Unknown Game" };
-  const hit = GAME_IDENTITY.find((entry) => entry.match(raw));
+  const hit = GAME_IDENTITY.find((entry) => entry.aliases.includes(raw));
   if (hit) return { gameType: hit.gameType, game: hit.game };
   return { gameType: "unknown", game: `Unknown Game (${rawGameType})` };
 }
@@ -242,11 +259,11 @@ export function useSettledRounds(
               payoutXlm: Number(dto.payout || 0),
               outcome: isWin ? "WIN" : "LOSS",
               settledAt: parseSettledAt(dto.resolved_at) ?? parseSettledAt(dto.created_at),
-              serverSeed: String(dto.server_seed || ""),
-              commitHash: String(dto.commit_hash || ""),
-              clientSeed: String(dto.client_seed || ""),
-              nonce: Number(dto.nonce || 0),
-              rangeSize: Number(dto.range_size || 2),
+              serverSeed: readProofText(dto.server_seed),
+              commitHash: readProofText(dto.commit_hash),
+              clientSeed: readProofText(dto.client_seed),
+              nonce: readProofInteger(dto.nonce, 0),
+              rangeSize: readProofInteger(dto.range_size, 1),
             };
           });
           setItems(mapped);

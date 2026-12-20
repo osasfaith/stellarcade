@@ -22,12 +22,14 @@ const GAME_ICON: Record<SettledRound["gameType"], React.ElementType> = {
 /** Proof navigation requires every commit-reveal field to be present and valid. */
 function hasCompleteProof(round: SettledRound): boolean {
   return (
-    round.serverSeed.length > 0 &&
-    round.commitHash.length > 0 &&
-    round.clientSeed.length > 0 &&
-    Number.isInteger(round.nonce) &&
+    round.serverSeed.trim().length > 0 &&
+    round.commitHash.trim().length > 0 &&
+    round.clientSeed.trim().length > 0 &&
+    round.nonce !== null &&
+    Number.isSafeInteger(round.nonce) &&
     round.nonce >= 0 &&
-    Number.isInteger(round.rangeSize) &&
+    round.rangeSize !== null &&
+    Number.isSafeInteger(round.rangeSize) &&
     round.rangeSize >= 1
   );
 }

@@ -96,6 +96,20 @@ describe("HistoryPage proof links", () => {
     expect(screen.getByText(/Proof data unavailable for this round/i)).toBeInTheDocument();
   });
 
+  it("hides navigation when numeric metadata is missing or a required field is blank", () => {
+    rounds.items = [
+      makeRound({ id: "47", nonce: null }),
+      makeRound({ id: "48", rangeSize: null }),
+      makeRound({ id: "49", clientSeed: "   " }),
+      makeRound({ id: "50", nonce: 0 }),
+    ];
+
+    render(<HistoryPage />);
+
+    for (const id of ["47", "48", "49"]) expect(proofLinkFor(id)).toBeNull();
+    expect(proofLinkFor("50")).not.toBeNull();
+  });
+
   it("disables proof navigation for a non-integer nonce", () => {
     rounds.items = [makeRound({ id: "46", nonce: 1.5 })];
 

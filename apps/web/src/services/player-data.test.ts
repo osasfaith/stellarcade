@@ -108,9 +108,10 @@ describe("resolveGameIdentity", () => {
   });
 
   it("keeps unfamiliar and missing types as unknown instead of claiming Coin Flip", () => {
-    const unfamiliar = resolveGameIdentity("blackjack");
-    expect(unfamiliar.gameType).toBe("unknown");
-    expect(unfamiliar.game).toBe("Unknown Game (blackjack)");
+    for (const raw of ["blackjack", "coin-toss-deluxe", "dice-challenge", "weekly-prize"]) {
+      expect(resolveGameIdentity(raw)).toEqual({ gameType: "unknown", game: `Unknown Game (${raw})` });
+    }
+    expect(resolveGameIdentity(" COIN_FLIP ").gameType).toBe("coinflip");
 
     for (const missing of [null, undefined, "", "   "]) {
       const identity = resolveGameIdentity(missing);
@@ -333,6 +334,42 @@ describe("useSettledRounds hook", () => {
 
     expect(result.current.error).toBe("Failed to load history");
     expect(result.current.items).toEqual([]);
+  });
+
+  it("keeps absent proof metadata unavailable without discarding explicit zero", async () => {
+    const dto = {
+      id: 1,
+      game_type: "coin-flip",
+      bet_amount: 1,
+      result: "loss",
+      status: "resolved",
+      created_at: "",
+      server_seed: " sample seed ",
+      commit_hash: "sample",
+      client_seed: "sample client",
+    };
+    vi.spyOn(ApiClient.prototype, "getRecentGames").mockResolvedValueOnce({
+      success: true,
+      data: {
+        items: [
+          dto,
+          { ...dto, id: 2, nonce: 0, range_size: 2 },
+          { ...dto, id: 3, nonce: -1, range_size: 0, client_seed: "   " },
+        ],
+        total: 3,
+        page: 1,
+        pageSize: 10,
+        totalPages: 1,
+      },
+    });
+
+    const { result } = renderHook(() => useSettledRounds("GALICE123"));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.items).toMatchObject([
+      { nonce: null, rangeSize: null },
+      { nonce: 0, rangeSize: 2, serverSeed: " sample seed " },
+      { nonce: null, rangeSize: null, clientSeed: "" },
+    ]);
   });
 
   it("falls back to created_at when resolved_at is missing", async () => {
