@@ -15,17 +15,50 @@ import { ApiClient, type QuestProgressDto } from "./typed-api-sdk";
 export interface SettledRound {
   id: string;
   game: string;
-  gameType: "coinflip" | "dice" | "gauntlet";
+  gameType: "coinflip" | "dice" | "gauntlet" | "unknown";
   wagerXlm: number;
   payoutXlm: number;
   outcome: "WIN" | "LOSS";
-  settledAt: number;
+  /** Epoch ms of settlement, or null when the backend supplied no usable time. */
+  settledAt: number | null;
   /** Commit-reveal proof material, for deep-linking into /verify. */
   serverSeed: string;
   commitHash: string;
   clientSeed: string;
   nonce: number;
   rangeSize: number;
+}
+
+/** Parses a backend timestamp into epoch ms, or null when absent/invalid. */
+export function parseSettledAt(value?: string | null): number | null {
+  if (!value) return null;
+  const time = new Date(value).getTime();
+  return Number.isNaN(time) ? null : time;
+}
+
+const GAME_IDENTITY: { match: (raw: string) => boolean; gameType: SettledRound["gameType"]; game: string }[] = [
+  { match: (raw) => raw.includes("coin"), gameType: "coinflip", game: "Coin Flip" },
+  { match: (raw) => raw.includes("dice"), gameType: "dice", game: "Verifiable Dice Roll" },
+  {
+    match: (raw) => raw.includes("gauntlet") || raw.includes("prize"),
+    gameType: "gauntlet",
+    game: "Prize Pool Gauntlet",
+  },
+];
+
+/**
+ * Maps a raw backend game_type onto a supported identity. Unknown or missing
+ * types keep the backend's own label instead of being assumed to be Coin Flip.
+ */
+export function resolveGameIdentity(rawGameType?: string | null): {
+  gameType: SettledRound["gameType"];
+  game: string;
+} {
+  const raw = String(rawGameType || "").trim().toLowerCase();
+  if (!raw) return { gameType: "unknown", game: "Unknown Game" };
+  const hit = GAME_IDENTITY.find((entry) => entry.match(raw));
+  if (hit) return { gameType: hit.gameType, game: hit.game };
+  return { gameType: "unknown", game: `Unknown Game (${rawGameType})` };
 }
 
 export interface LeaderboardEntry {
@@ -195,16 +228,7 @@ export function useSettledRounds(
         if (!active) return;
         if (result.success) {
           const mapped: SettledRound[] = (result.data.items || []).map((dto) => {
-            const rawType = String(dto.game_type || "coin-flip").toLowerCase();
-            let gameType: SettledRound["gameType"] = "coinflip";
-            let gameName = "Coin Flip";
-            if (rawType.includes("dice")) {
-              gameType = "dice";
-              gameName = "Verifiable Dice Roll";
-            } else if (rawType.includes("gauntlet") || rawType.includes("prize")) {
-              gameType = "gauntlet";
-              gameName = "Prize Pool Gauntlet";
-            }
+            const { gameType, game: gameName } = resolveGameIdentity(dto.game_type);
 
             const isWin =
               String(dto.result || "").toLowerCase() === "win" ||
@@ -217,11 +241,7 @@ export function useSettledRounds(
               wagerXlm: Number(dto.bet_amount || 0),
               payoutXlm: Number(dto.payout || 0),
               outcome: isWin ? "WIN" : "LOSS",
-              settledAt: dto.resolved_at
-                ? new Date(dto.resolved_at).getTime()
-                : dto.created_at
-                  ? new Date(dto.created_at).getTime()
-                  : Date.now(),
+              settledAt: parseSettledAt(dto.resolved_at) ?? parseSettledAt(dto.created_at),
               serverSeed: String(dto.server_seed || ""),
               commitHash: String(dto.commit_hash || ""),
               clientSeed: String(dto.client_seed || ""),
